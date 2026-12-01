@@ -1,5 +1,7 @@
 import os
 import re
+import secrets
+import string
 import time
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -780,8 +782,8 @@ class MainWindow(QMainWindow):
           QMessageBox.warning(self, "Ошибка", LOGIN_HINT)
           return
 
-        # 1) создаём в SQL Server логин + пользователя + роль, пароль 123
-        ok, msg = self.create_db_account(login, "Role_Librarian")
+        # 1) создаём SQL-учётную запись с индивидуальным временным паролем
+        ok, msg, temporary_password = self.create_db_account(login, "Role_Librarian")
         if not ok:
           QMessageBox.critical(self, "Ошибка БД", msg)
           return
@@ -796,8 +798,9 @@ class MainWindow(QMainWindow):
           QMessageBox.information(
               self, "Сотрудник нанят",
               f"Сотрудник «{n.strip()}» добавлен.\n\n"
-              f"Логин: {login}\nВременный пароль: 123\n\n"
-              "При первом входе программа попросит задать свой пароль.",
+              f"Логин: {login}\nВременный пароль: {temporary_password}\n\n"
+              "Передайте пароль пользователю безопасным способом. "
+              "При первом входе потребуется его сменить.",
           )
         else:
           self.db.execute_query(
@@ -1266,8 +1269,8 @@ class MainWindow(QMainWindow):
             login,
         ]
 
-        # 1) логин + пользователь + роль Role_Reader, пароль 123
-        ok, msg = self.create_db_account(login, "Role_Reader")
+        # 1) логин + пользователь + роль Role_Reader с уникальным временным паролем
+        ok, msg, temporary_password = self.create_db_account(login, "Role_Reader")
         if not ok:
           raise Exception(msg)
 
@@ -1277,8 +1280,9 @@ class MainWindow(QMainWindow):
           QMessageBox.information(
               self, "Читатель зарегистрирован",
               f"Читатель «{name}» добавлен.\n\n"
-              f"Логин: {login}\nВременный пароль: 123\n\n"
-              "При первом входе программа попросит задать свой пароль.",
+              f"Логин: {login}\nВременный пароль: {temporary_password}\n\n"
+              "Передайте пароль пользователю безопасным способом. "
+              "При первом входе потребуется его сменить.",
           )
           self.refresh_readers_list()
         else:
@@ -1609,14 +1613,30 @@ class MainWindow(QMainWindow):
   # УЧЁТНЫЕ ЗАПИСИ И ПАРОЛИ
   # =========================
 
+  @staticmethod
+  def _generate_temporary_password(length=20):
+    """Генерирует индивидуальный временный пароль для новой учётной записи."""
+    alphabet = string.ascii_letters + string.digits + "!@#$%*-_"
+    while True:
+      password = "".join(secrets.choice(alphabet) for _ in range(length))
+      if (
+          any(c.islower() for c in password)
+          and any(c.isupper() for c in password)
+          and any(c.isdigit() for c in password)
+          and any(c in "!@#$%*-_" for c in password)
+      ):
+        return password
+
   def create_db_account(self, login, role):
-    """Создаёт в SQL Server логин с временным паролем, пользователя БД и
-    включает его в роль. Возвращает (ok, сообщение)."""
-    return exec_autocommit(
+    """Создаёт учётную запись с индивидуальным временным паролем.
+    Возвращает (успех, сообщение, временный пароль)."""
+    temporary_password = self._generate_temporary_password()
+    ok, message = exec_autocommit(
         self.db,
-        "EXEC dbo.sp_CreateUserAccount @LoginName = ?, @RoleName = ?",
-        [login, role],
+        "EXEC dbo.sp_CreateUserAccount @LoginName = ?, @RoleName = ?, @TemporaryPassword = ?",
+        [login, role, temporary_password],
     )
+    return ok, message, temporary_password if ok else None
 
   def change_password(self):
     ChangePasswordDialog(self.db, forced=False, parent=self).exec()
@@ -1941,12 +1961,13 @@ class MainWindow(QMainWindow):
         + (f"   |   по операциям — {parts}" if parts else "")
     )
 
-  def _access_created_message(self, who, login):
+  def _access_created_message(self, who, login, temporary_password):
     QMessageBox.information(
         self, "Доступ создан",
         f"Для «{who}» создан доступ в систему.\n\n"
-        f"Логин: {login}\nВременный пароль: 123\n\n"
-        "При первом входе программа попросит задать свой пароль.",
+        f"Логин: {login}\nВременный пароль: {temporary_password}\n\n"
+        "Передайте пароль пользователю безопасным способом. "
+        "При первом входе потребуется его сменить. Пароль показывается один раз.",
     )
 
   def create_access_for_librarian(self):
@@ -1975,14 +1996,14 @@ class MainWindow(QMainWindow):
         QMessageBox.question(
             self, "Создать доступ",
             f"Создать доступ в систему для «{name}»?\n\n"
-            f"Логин: {login}\nВременный пароль: 123",
+            f"Логин: {login}\nБудет сгенерирован индивидуальный временный пароль.",
         )
         != QMessageBox.StandardButton.Yes
     ):
       return
-    ok, msg = self.create_db_account(login, "Role_Librarian")
+    ok, msg, temporary_password = self.create_db_account(login, "Role_Librarian")
     if ok:
-      self._access_created_message(name, login)
+      self._access_created_message(name, login, temporary_password)
     else:
       QMessageBox.critical(self, "Ошибка БД", msg)
 
@@ -2004,7 +2025,7 @@ class MainWindow(QMainWindow):
     if not LOGIN_RE.match(login):
       QMessageBox.warning(self, "Ошибка", LOGIN_HINT)
       return
-    ok, msg = self.create_db_account(login, "Role_Reader")
+    ok, msg, temporary_password = self.create_db_account(login, "Role_Reader")
     if not ok:
       QMessageBox.critical(self, "Ошибка БД", msg)
       return
@@ -2017,4 +2038,4 @@ class MainWindow(QMainWindow):
       )
       QMessageBox.critical(self, "Ошибка БД", msg2)
       return
-    self._access_created_message(name, login)
+    self._access_created_message(name, login, temporary_password)

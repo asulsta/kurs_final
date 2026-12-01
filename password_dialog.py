@@ -28,23 +28,25 @@ from PyQt6.QtWidgets import (
 from action_log import ActionLog
 
 MIN_LENGTH = 8
-TEMP_PASSWORD = "123"
-
 
 def validate_new_password(old, new, confirm, login=""):
   """Возвращает текст ошибки или None, если пароль подходит."""
   if not old:
     return "Введите текущий пароль."
-  if len(new) < MIN_LENGTH:
-    return f"Новый пароль должен быть не короче {MIN_LENGTH} символов."
-  if len(new) > 64:
-    return "Новый пароль слишком длинный (максимум 64 символа)."
-  if not re.search(r"[A-Za-zА-Яа-яЁё]", new) or not re.search(r"\d", new):
-    return "Пароль должен содержать и буквы, и цифры."
+  if len(new) < 12:
+    return "Новый пароль должен быть не короче 12 символов."
+  if len(new) > 128:
+    return "Новый пароль слишком длинный (максимум 128 символов)."
+  if not re.search(r"[A-Z]", new):
+    return "Добавьте хотя бы одну заглавную латинскую букву."
+  if not re.search(r"[a-z]", new):
+    return "Добавьте хотя бы одну строчную латинскую букву."
+  if not re.search(r"\d", new):
+    return "Добавьте хотя бы одну цифру."
+  if not re.search(r"[^A-Za-z0-9]", new):
+    return "Добавьте хотя бы один специальный символ."
   if new == old:
     return "Новый пароль должен отличаться от текущего."
-  if new == TEMP_PASSWORD:
-    return "Нельзя использовать временный пароль."
   if login and login.lower() in new.lower():
     return "Пароль не должен содержать ваш логин."
   if new != confirm:
@@ -91,8 +93,8 @@ class ChangePasswordDialog(QDialog):
     lay.addLayout(form)
 
     hint = QLabel(
-        f"Не короче {MIN_LENGTH} символов, буквы и цифры, не совпадает с "
-        "текущим и не содержит логин."
+        "Не короче 12 символов; заглавные и строчные латинские буквы, "
+        "цифры и специальный символ; не совпадает с текущим и не содержит логин."
     )
     hint.setWordWrap(True)
     hint.setProperty("role", "muted")

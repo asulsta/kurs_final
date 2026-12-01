@@ -105,7 +105,7 @@ class LibraryApp:
   def show_main(self):
     """Переход в главное окно после успешной проверки 2FA"""
     try:
-      # Временный пароль (123): до входа в программу требуем задать свой.
+      # Для новой учётной записи требуем сменить индивидуальный временный пароль.
       if self._must_change_password():
         dlg = ChangePasswordDialog(self.db, forced=True)
         if dlg.exec() != QDialog.DialogCode.Accepted:

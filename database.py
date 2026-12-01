@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta
-import random
+import os
+import secrets
 import string
+
 import pyodbc
 import requests
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -9,36 +11,61 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 class DatabaseManager:
 
   def __init__(self):
-    self.server = "alans"
-    self.database = "Stud_SultanovAlan"
+    # Параметры задаются через переменные окружения.
+    # Значения по умолчанию оставлены для совместимости с локальной средой автора.
+    self.server = os.environ.get("LIB_DB_SERVER", "alans")
+    self.database = os.environ.get("LIB_DB_NAME", "Stud_SultanovAlan")
+    self.trust_server_certificate = os.environ.get(
+        "LIB_DB_TRUST_SERVER_CERTIFICATE", "yes"
+    ).strip().lower() in ("1", "yes", "true")
+
     self.connection = None
     self.cursor = None
     self.current_role = None
     self.user_login = None
 
-    self.bot_token = "8760268173:AAGvorCwfWRihyXOghMXFfexwkYT2vCtj58"
-    self.chat_id = "846607263"
+    # Секреты не хранятся в исходном коде или Git.
+    self.bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    self.chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+
+    self.google_client_secret_file = os.environ.get(
+        "GOOGLE_CLIENT_SECRET_FILE",
+        "client_secret_448555809630-6moj40g326clnsbmp7u900155cgtjrsh.apps.googleusercontent.com.json",
+    )
 
     self.temp_2fa_code = None
     self.temp_2fa_expires = None
 
+  def _connection_options(self):
+    trust = "yes" if self.trust_server_certificate else "no"
+    return (
+        "DRIVER={ODBC Driver 17 for SQL Server};"
+        f"SERVER={self.server};"
+        f"DATABASE={self.database};"
+        "Encrypt=yes;"
+        f"TrustServerCertificate={trust};"
+    )
+
   def connect(self, username, password):
     try:
       conn_str = (
-          f"DRIVER={{ODBC Driver 17 for SQL Server}};"
-          f"SERVER={self.server};"
-          f"DATABASE={self.database};"
-          f"UID={username};"
-          f"PWD={password};"
-          "Encrypt=yes;"
-          "TrustServerCertificate=yes;"
+          self._connection_options()
+          + f"UID={username};"
+          + f"PWD={password};"
       )
 
-      self.connection = pyodbc.connect(conn_str)
+      self.connection = pyodbc.connect(conn_str, timeout=10)
       self.cursor = self.connection.cursor()
       self.user_login = username
-
+      self.current_role = None
       self._determine_role()
+
+      if not self.current_role:
+        self.connection.close()
+        self.connection = None
+        self.cursor = None
+        self.user_login = None
+        return False, "Для пользователя не назначена разрешённая роль приложения."
 
       return True, "Успешный вход"
 
@@ -49,24 +76,21 @@ class DatabaseManager:
       if "Login failed for user" in error_text:
         try:
           temp_conn = pyodbc.connect(
-              f"DRIVER={{ODBC Driver 17 for SQL Server}};"
-              f"SERVER={self.server};"
-              f"DATABASE={self.database};"
-              "Trusted_Connection=yes;"
-              "Encrypt=yes;"
-              "TrustServerCertificate=yes;"
+              self._connection_options() + "Trusted_Connection=yes;",
+              timeout=10,
           )
-          temp_cursor = temp_conn.cursor()
-          temp_cursor.execute(
-              "SELECT name FROM sys.sql_logins WHERE name = ?", (username,)
-          )
-          user_exists = temp_cursor.fetchone()
-          temp_conn.close()
+          try:
+            temp_cursor = temp_conn.cursor()
+            temp_cursor.execute(
+                "SELECT name FROM sys.sql_logins WHERE name = ?", (username,)
+            )
+            user_exists = temp_cursor.fetchone()
+          finally:
+            temp_conn.close()
 
           if user_exists:
             return False, "Неверный пароль"
-          else:
-            return False, "Пользователь не зарегистрирован"
+          return False, "Пользователь не зарегистрирован"
         except Exception as check_error:
           return False, f"Ошибка проверки пользователя: {check_error}"
 
@@ -79,20 +103,25 @@ class DatabaseManager:
     roles = ["Role_Reader", "Role_Librarian", "Role_Head", "Role_DBA"]
     for role in roles:
       try:
-        self.cursor.execute(f"SELECT IS_ROLEMEMBER('{role}')")
+        self.cursor.execute("SELECT IS_ROLEMEMBER(?)", (role,))
         row = self.cursor.fetchone()
         if row and row[0] == 1:
           self.current_role = role
-          break
-      except:
+          return
+      except Exception:
         continue
 
   def send_2fa_code(self):
-    """Отправка кода в Telegram (для Библиотекарей)"""
+    """Отправка кода в Telegram (для сотрудников библиотеки)."""
     if not self.user_login:
       return False, "Пользователь не авторизован"
+    if not self.bot_token or not self.chat_id:
+      return (
+          False,
+          "Не настроен Telegram 2FA. Задайте TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID.",
+      )
 
-    code = "".join(random.choices(string.digits, k=6))
+    code = "".join(secrets.choice(string.digits) for _ in range(6))
     expires_at = datetime.now() + timedelta(minutes=2)
 
     self.temp_2fa_code = code
@@ -103,23 +132,27 @@ class DatabaseManager:
       payload = {
           "chat_id": self.chat_id,
           "text": (
-              f"🔑 Код для входа пользователя *{self.user_login}*:"
-              f" *{code}*.\n⏱ Действителен ровно 2 минуты."
+              f"Код для входа пользователя {self.user_login}: "
+              f"{code}. Действителен 2 минуты."
           ),
-          "parse_mode": "Markdown",
       }
 
-      response = requests.post(url, json=payload)
-      if response.status_code == 200:
+      response = requests.post(url, json=payload, timeout=(5, 10))
+      response.raise_for_status()
+      result = response.json()
+      if result.get("ok") is True:
         return True, "Код отправлен в Telegram!"
-      else:
-        return False, f"Ошибка отправки в Telegram: {response.text}"
+      self.temp_2fa_code = None
+      self.temp_2fa_expires = None
+      return False, "Telegram не подтвердил отправку кода."
 
     except Exception as e:
+      self.temp_2fa_code = None
+      self.temp_2fa_expires = None
       return False, f"Ошибка отправки 2FA: {e}"
 
   def verify_2fa_code(self, entered_code):
-    """Проверка Telegram-кода"""
+    """Проверка Telegram-кода."""
     if not self.user_login:
       return False, "Пользователь не авторизован"
 
@@ -127,49 +160,48 @@ class DatabaseManager:
       return False, "Код подтверждения не запрашивался"
 
     if datetime.now() > self.temp_2fa_expires:
+      self.temp_2fa_code = None
+      self.temp_2fa_expires = None
       return False, "Время действия кода истекло (2 минуты)!"
 
-    if self.temp_2fa_code == entered_code:
+    if secrets.compare_digest(self.temp_2fa_code, str(entered_code).strip()):
       self.temp_2fa_code = None
       self.temp_2fa_expires = None
       return True, "Вход разрешен!"
-    else:
-      return False, "Неверный код!"
+
+    return False, "Неверный код!"
 
   def authenticate_reader_via_google(self):
-    """Запуск официального окна авторизации Google (без проверки почты)"""
+    """Запуск официального окна авторизации Google."""
     if self.current_role != "Role_Reader":
       return (
-        False,
-        "Google-аутентификация предназначена только для роли Читатель!",
+          False,
+          "Google-аутентификация предназначена только для роли Читатель!",
       )
 
     try:
-      SCOPES = [
-        "https://www.googleapis.com/auth/userinfo.email",
-        "openid",
+      scopes = [
+          "https://www.googleapis.com/auth/userinfo.email",
+          "openid",
       ]
       flow = InstalledAppFlow.from_client_secrets_file(
-        "client_secret_448555809630-6moj40g326clnsbmp7u900155cgtjrsh.apps.googleusercontent.com.json", SCOPES
+          self.google_client_secret_file, scopes
       )
-
-      # Открывает браузерное окно Google для входа
-      credentials = flow.run_local_server(port=0, prompt="select_account")
-
-      # Если окно успешно пройдено и токен получен — вход разрешен
+      flow.run_local_server(port=0, prompt="select_account")
       return True, "Успешный вход через Google!"
 
     except FileNotFoundError:
       return (
-        False,
-        "Файл client_secret.json не найден! Положите его рядом со скриптом.",
+          False,
+          "Файл конфигурации Google OAuth не найден. "
+          "Проверьте GOOGLE_CLIENT_SECRET_FILE.",
       )
     except Exception as e:
       return False, f"Ошибка входа через Google: {str(e)}"
 
   def get_data(self, query, params=None):
     try:
-      if params:
+      if params is not None:
         self.cursor.execute(query, params)
       else:
         self.cursor.execute(query)
@@ -187,19 +219,19 @@ class DatabaseManager:
       )
       res = self.cursor.fetchone()
       return int(res[0])
-    except:
+    except Exception:
       return 1
 
   def get_list(self, query):
     try:
       self.cursor.execute(query)
       return self.cursor.fetchall()
-    except:
+    except Exception:
       return []
 
   def execute_query(self, query, params=None):
     try:
-      if params:
+      if params is not None:
         self.cursor.execute(query, tuple(params))
       else:
         self.cursor.execute(query)

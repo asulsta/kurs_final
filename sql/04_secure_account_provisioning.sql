@@ -52,10 +52,10 @@ BEGIN
     IF @TemporaryPassword IS NULL
        OR LEN(@TemporaryPassword) < 16
        OR LEN(@TemporaryPassword) > 128
-       OR @TemporaryPassword NOT LIKE N'%[A-Z]%'
-       OR @TemporaryPassword NOT LIKE N'%[a-z]%'
-       OR @TemporaryPassword NOT LIKE N'%[0-9]%'
-       OR @TemporaryPassword NOT LIKE N'%[^A-Za-z0-9]%'
+       OR @TemporaryPassword COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[A-Z]%'
+       OR @TemporaryPassword COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[a-z]%'
+       OR @TemporaryPassword COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[0-9]%'
+       OR @TemporaryPassword COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^A-Za-z0-9]%'
     BEGIN
         RAISERROR(N'Временный пароль не соответствует политике сложности.', 16, 1);
         RETURN;

@@ -1,4 +1,14 @@
 .venv/
 .idea/
 __pycache__/
+*.py[cod]
+*.log
+action_log.db
+.env
+.env.*
+!.env.example
 client_secret_*.json
+*.bak
+*.trn
+*.mdf
+*.ldf

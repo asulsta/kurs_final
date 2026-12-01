@@ -27,14 +27,14 @@ from PyQt6.QtWidgets import (
 
 from action_log import ActionLog
 
-MIN_LENGTH = 8
+MIN_LENGTH = 12
 
 def validate_new_password(old, new, confirm, login=""):
   """Возвращает текст ошибки или None, если пароль подходит."""
   if not old:
     return "Введите текущий пароль."
-  if len(new) < 12:
-    return "Новый пароль должен быть не короче 12 символов."
+  if len(new) < MIN_LENGTH:
+    return f"Новый пароль должен быть не короче {MIN_LENGTH} символов."
   if len(new) > 128:
     return "Новый пароль слишком длинный (максимум 128 символов)."
   if not re.search(r"[A-Z]", new):
